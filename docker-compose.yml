@@ -1,0 +1,120 @@
+version: '3.8'
+
+services:
+  # PostgreSQL Database
+  postgres:
+    image: postgres:15-alpine
+    container_name: forge_postgres
+    environment:
+      POSTGRES_USER: forge
+      POSTGRES_PASSWORD: forge_password
+      POSTGRES_DB: forge_cdr
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U forge -d forge_cdr"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - forge_network
+
+  # Redis for Celery broker and backend
+  redis:
+    image: redis:7-alpine
+    container_name: forge_redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - forge_network
+
+  # ClamAV for virus scanning (optional, can use system ClamAV)
+  clamav:
+    image: clamav/clamav:stable
+    container_name: forge_clamav
+    ports:
+      - "3310:3310"
+    volumes:
+      - clamav_data:/var/lib/clamav
+    healthcheck:
+      test: ["CMD", "clamd", "--ping"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    networks:
+      - forge_network
+
+  # FORGE API Server
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: forge_api
+    environment:
+      DATABASE_URL: postgresql://forge:forge_password@postgres:5432/forge_cdr
+      REDIS_URL: redis://redis:6379/0
+      CELERY_BROKER_URL: redis://redis:6379/0
+      CELERY_RESULT_BACKEND: redis://redis:6379/0
+      CLAMD_TCP_HOST: clamav
+      CLAMD_TCP_PORT: 3310
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      clamav:
+        condition: service_healthy
+    volumes:
+      - ./app:/app/app
+      - safe_files:/safe
+    networks:
+      - forge_network
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000
+
+  # FORGE Celery Worker
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: forge_worker
+    environment:
+      DATABASE_URL: postgresql://forge:forge_password@postgres:5432/forge_cdr
+      REDIS_URL: redis://redis:6379/0
+      CELERY_BROKER_URL: redis://redis:6379/0
+      CELERY_RESULT_BACKEND: redis://redis:6379/0
+      CLAMD_TCP_HOST: clamav
+      CLAMD_TCP_PORT: 3310
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      clamav:
+        condition: service_healthy
+    volumes:
+      - ./app:/app/app
+      - safe_files:/safe
+    networks:
+      - forge_network
+    command: celery -A app.celery_app worker --loglevel=info
+
+volumes:
+  postgres_data:
+  redis_data:
+  clamav_data:
+  safe_files:
+
+networks:
+  forge_network:
+    driver: bridge
