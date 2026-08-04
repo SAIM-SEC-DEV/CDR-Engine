@@ -5,19 +5,13 @@ WORKDIR /app
 
 # Install system dependencies
 RUN apt-get update && apt-get install -y \
-    # ClamAV client libraries
     libclamav-dev \
-    # qpdf for PDF reconstruction
     qpdf \
-    # LibreOffice for Office document reconstruction  
-    libreoffice-headless \
+    libreoffice \
     libreoffice-common \
-    # File magic library
     libmagic1 \
-    # PostgreSQL client libraries
     libpq-dev \
     gcc \
-    # Cleanup
     && rm -rf /var/lib/apt/lists/*
 
 # Copy requirements first for better caching
